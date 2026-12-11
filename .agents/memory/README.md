@@ -20,11 +20,12 @@
 | [00-overview.md](00-overview.md) | 组件关系、两条主链路时序、线程模型、术语 | 第一次接触本项目 |
 | [10-gui.md](10-gui.md) | 控件布局、异步 worker 链路、剪贴板、成功判定 | 改界面、改交互、改复制行为 |
 | [20-my-tool.md](20-my-tool.md) | mode/small_opt 语义、文件生命周期、返回值契约 | 改编排逻辑、加压缩档位 |
-| [30-downloader.md](30-downloader.md) | 私有 opener 与代理策略、文件名推断、异常映射 | 改 URL 抓取、修文件名异常 |
+| [30-downloader.md](30-downloader.md) | 代理策略（三模式）、文件名推断、异常映射 | 改 URL 抓取、修文件名异常、调代理 |
 | [40-size-reduce.md](40-size-reduce.md) | 压缩决策树、4 条命令模板、中文路径、插件目录 | 调压缩质量/体积、修压缩失败 |
 | [50-image-mapping.md](50-image-mapping.md) | 三张映射表与新增格式的四处同步 | 加图片格式、修 data URI 头 |
 | [70-runtime-paths-and-packaging.md](70-runtime-paths-and-packaging.md) | `paths.py` 常量、PyInstaller spec、三场景验收 | 打包、迁移目录、换分支 |
 | [80-known-issues.md](80-known-issues.md) | 已关闭问题台账 + 仍存问题 + 环境侧坑（含证据） | 合并/重构/评审前 |
+| [90-settings.md](90-settings.md) | `settings.json` 位置、三种代理模式、原子写、坏文件容错 | 改配置项、加新的持久化设置 |
 
 > 原 `60-ps-control.md` 已删除：`src/ps_control.py` 整个文件在本次改造中移除（全仓零引用，
 > 且依赖未安装的 `pywinauto`）。

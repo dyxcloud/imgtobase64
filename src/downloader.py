@@ -4,9 +4,12 @@
 
 1. **不再在 import 期调用 ``request.install_opener``**。原写法把「禁用系统代理」
    变成进程级副作用，任何 import 到本模块的代码都会被牵连，且无法复原。
-   现在改为模块私有的 ``_OPENER``，只影响本模块的请求；需要代理时用环境变量
-   ``IMGTOBASE64_PROXY`` 显式指定（默认仍然绕过系统代理）。
-2. **补 ``User-Agent``**。urllib 默认 UA 会被大量图床/CDN 直接 403。
+   现在改为模块私有的 opener，只影响本模块的请求。
+2. **代理可配置且持久化**：三种模式（直连 / 系统代理 / 手动 IP+端口），
+   由 ``src.settings`` 读写 ``settings.json``。默认直连。
+   opener 在**每次请求时按当前配置构造**，所以 GUI 里改完代理立刻生效，
+   不需要重启，也不会因为模块级缓存而用旧值。
+3. **补 ``User-Agent``**。urllib 默认 UA 会被大量图床/CDN 直接 403。
 3. **补超时与响应大小上限**，避免坏 URL 把 GUI 卡死或吃满内存。
 4. **修文件名推断**：原来正则 ``r"\\\\?.*"`` 实际是「可选反斜杠 + 任意内容」，
    会把整条路径截断；且原逻辑无条件给名字追加后缀，
@@ -19,7 +22,7 @@ import os
 import re
 from urllib import error, parse, request
 
-from src import image_mapping
+from src import image_mapping, settings
 
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -28,23 +31,22 @@ USER_AGENT = (
 TIMEOUT_SECONDS = 30
 MAX_BYTES = 50 * 1024 * 1024
 
-# 代理策略：默认不走任何代理（含系统代理），保证行为可预期。
-# 需要翻墙抓图时设置 IMGTOBASE64_PROXY，例如 http://127.0.0.1:5782。
-PROXY_ENV = "IMGTOBASE64_PROXY"
+# 代理策略由 src.settings 统一管理（默认直连，可切系统代理或手动 IP+端口），
+# 持久化在 %LOCALAPPDATA%/imgtobase64/settings.json。
+# 环境变量 IMGTOBASE64_PROXY 存在时强制手动代理，便于脚本与排障。
 
 
-def _build_opener():
-    """构造模块私有 opener：显式代理优先，否则完全绕过系统代理。"""
-    proxy = os.environ.get(PROXY_ENV, "").strip()
-    if proxy:
-        return request.build_opener(
-            request.ProxyHandler({"http": proxy, "https": proxy})
-        )
-    return request.build_opener(request.ProxyHandler({}))
+def build_opener():
+    """按**当前**代理配置构造 opener。
 
-
-# 私有 opener：不污染全局 opener，也不会被别处 install_opener 影响
-_OPENER = _build_opener()
+    不缓存成模块级常量：用户在二级对话框里改完代理后，
+    下一次请求必须立刻走新配置。
+    """
+    spec = settings.proxy_spec()
+    if spec is None:
+        # 系统代理：交给默认 ProxyHandler 读注册表/环境变量
+        return request.build_opener()
+    return request.build_opener(request.ProxyHandler(spec))
 
 _ILLEGAL_NAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
@@ -94,8 +96,9 @@ def fetch(url):
         raise DownloadError(f"只支持 http/https 链接：{url}")
 
     req = request.Request(url, headers={"User-Agent": USER_AGENT})
+    opener = build_opener()
     try:
-        with _OPENER.open(req, timeout=TIMEOUT_SECONDS) as response:
+        with opener.open(req, timeout=TIMEOUT_SECONDS) as response:
             if response.getcode() != 200:
                 raise DownloadError(f"请求失败，HTTP {response.getcode()}：{url}")
             content_type = response.headers.get("Content-Type")

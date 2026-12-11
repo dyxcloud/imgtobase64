@@ -1,39 +1,44 @@
 # 30 · 下载层（downloader.py）
 
-> 适用版本：`dev @ 6bfce41 + 本次改造`（2026-12-10 核对）
-> 上游：[20-my-tool](20-my-tool.md)。下游：[50-image-mapping](50-image-mapping.md)
+> 适用版本：`dev @ 6bfce41 + 本次改造`（2026-12-11 核对）
+> 上游：[20-my-tool](20-my-tool.md)。下游：[50-image-mapping](50-image-mapping.md)、[90-settings](90-settings.md)
 
 ## 对外契约
 
 ```python
 fetch(url) -> (bytes, 文件名)          # 唯一主用接口
 fetch_to_file(url, directory) -> (路径, 文件名)   # 仅供 __main__ 手工自检
+build_opener() -> OpenerDirector       # 按当前代理配置构造（每次请求都新建）
 ```
 
 失败统一抛 `DownloadError`（`RuntimeError` 子类）。
 
-## 代理策略（本轮改造）
+## 代理策略（可配置，持久化）
+
+代理配置**不在本模块持有**，全部委托给 [90-settings](90-settings.md)：
 
 ```python
-PROXY_ENV = "IMGTOBASE64_PROXY"
-
-def _build_opener():
-    proxy = os.environ.get(PROXY_ENV, "").strip()
-    if proxy:
-        return request.build_opener(request.ProxyHandler({"http": proxy, "https": proxy}))
-    return request.build_opener(request.ProxyHandler({}))   # 完全绕过系统代理
-
-_OPENER = _build_opener()
+def build_opener():
+    spec = settings.proxy_spec()
+    if spec is None:
+        return request.build_opener()                    # 系统代理
+    return request.build_opener(request.ProxyHandler(spec))  # {} = 直连，{...} = 手动
 ```
 
-要点：
+三种模式 → `proxy_spec()` 返回值：
 
-1. **不再 `install_opener`**：master 在 import 期改全局 opener，任何 import 本模块的
-   代码都被牵连且无法复原。现在是模块私有 `_OPENER`。
-2. **默认绕过系统代理**：本机若挂了 VPN/代理软件，系统代理经常对 `urllib` 造成
-   `URLError` 或极慢；显式绕开让行为可预期。
-3. **需要翻墙抓图时**：`set IMGTOBASE64_PROXY=http://127.0.0.1:5782`（举例，端口按本机代理改）。
-   实测该变量生效，国内外图床都能抓。
+| 模式 | `proxy_spec()` | opener 行为 |
+|---|---|---|
+| `none`（默认） | `{}` | `ProxyHandler({})` → **完全绕过**代理（含系统代理） |
+| `system` | `None` | `build_opener()` 默认 → 读注册表/环境变量 |
+| `manual` | `{"http": "http://IP:PORT", "https": 同}` | 显式走该代理 |
+
+**关键设计：opener 不缓存成模块级常量。** 每次 `fetch()` 都调 `build_opener()`，
+所以用户在 GUI 二级对话框里改完代理，下一次转换立刻生效，不需要重启。
+
+> 早期写法是模块级 `_OPENER = _build_opener()` + 环境变量 `IMGTOBASE64_PROXY`，
+> 只能靠环境变量切换且必须重启。现在环境变量仍然保留，作为**最高优先级覆盖**
+> （存在即强制 manual，`describe()` 会标注「环境变量」），便于脚本与排障。
 
 ## 常量
 

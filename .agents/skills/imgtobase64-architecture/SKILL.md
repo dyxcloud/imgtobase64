@@ -23,7 +23,7 @@ Windows 桌面小工具：把**本地图片**或**图片 URL** 按用户选的�
 | 抓取 | [src/downloader.py](../../../src/downloader.py) | urllib 抓 URL，私有 opener，文件名三级推断 |
 | 压缩 | [src/size_reduce.py](../../../src/size_reduce.py) | 列表传参调 `lib/` 下的 exe，含中文路径中转 |
 | 映射表 | [src/image_mapping.py](../../../src/image_mapping.py) | MIME→后缀、后缀→data URI 头、png 魔数 |
-| 自检 | [tools/selfcheck.py](../../../tools/selfcheck.py) | 34 项全链路回归 |
+| 自检 | [tools/selfcheck.py](../../../tools/selfcheck.py) | 48 项全链路回归 |
 
 导入图（`my_tool` 与 `downloader` 有环，但导入期不互相求值，因此可运行）：
 
@@ -58,7 +58,7 @@ python bin/imgtobase64.py
 # 无头自检：三档位各转一次
 python -m src.imgtobase64 <图片路径或URL>
 
-# 全量回归（34 项）
+# 全量回归（48 项）
 python tools/selfcheck.py
 ```
 

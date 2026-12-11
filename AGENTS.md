@@ -4,7 +4,7 @@
 Windows 桌面小工具，界面是 tkinter 单窗口，压缩全部依赖仓库内 `lib/` 的 4 个外部 exe + `lib/plugins/`。
 
 - 技术栈：Python 3 + tkinter，**零第三方运行时依赖**
-- 分支：`dev` 已完成完整工具链路开发并通过 34 项自检；`master` 为旧版
+- 分支：`dev` 已完成完整工具链路开发并通过 48 项自检；`master` 为旧版
 
 ## 快速事实
 
@@ -12,7 +12,7 @@ Windows 桌面小工具，界面是 tkinter 单窗口，压缩全部依赖仓库
 |---|---|
 | 入口 | `python -m src.imgtobase64`（或 `python bin/imgtobase64.py`），**任意 CWD 均可** |
 | 自检 | `python -m src.imgtobase64 <图>` → 三档位各转一次 |
-| 回归 | `python tools/selfcheck.py` → 34 项 |
+| 回归 | `python tools/selfcheck.py` → 48 项 |
 | 工作目录 | `%LOCALAPPDATA%/imgtobase64/wowrkspace`（可用 `IMGTOBASE64_WORKSPACE` 覆盖），懒创建 |
 | 外部工具 | `lib/cwebp.exe`、`gif2webp.exe`、`nconvert.exe`（+`plugins/`）、`pngquant.exe` |
 | 产物 | 一段 `data:image/…;base64,…` 字符串 → 剪贴板 |
@@ -29,7 +29,8 @@ src/my_tool.py       编排：mode/small_opt、落盘、压缩、base64、md  �
 src/downloader.py    urllib 抓取、私有 opener、文件名三级推断      → memory/30
 src/size_reduce.py   subprocess 列表传参调 4 个 exe，中文路径中转  → memory/40
 src/image_mapping.py MIME/后缀/data URI 头/png 魔数 纯数据表       → memory/50
-tools/selfcheck.py   34 项全链路回归（需 Pillow 造样本）
+src/settings.py      代理配置持久化（settings.json，三种模式）      → memory/90
+tools/selfcheck.py   48 项全链路回归（需 Pillow 造样本）
 lib/                 外部工具二进制（入库，勿随手删）
 need_tools/          上述工具的原始安装包（仅存档）
 .agents/             本项目的知识库（见「文档体系」）
@@ -70,7 +71,7 @@ URL   → downloader.fetch            → convert_url  ─┐
 ## 开发与验证
 
 ```bash
-# 全量回归（34 项：三档位×8格式、小图档位、中文路径、任意 CWD、失败路径、无残留）
+# 全量回归（48 项：三档位×8格式、小图档位、中文路径、任意 CWD、失败路径、无残留、代理配置）
 python tools/selfcheck.py
 
 # 单文件三档位
@@ -144,7 +145,10 @@ python -m PyInstaller --clean --noconfirm imgtobase64.spec
 | 2026-12-10 | **`downloader` 代理改为「默认绕过 + 环境变量显式开启」**（`IMGTOBASE64_PROXY`） | 系统代理常导致 urllib `URLError` 或极慢；显式开关兼顾国内直连与翻墙抓图两种场景 |
 | 2026-12-10 | 删除死代码：`src/ps_control.py`、`src/gui_starter.py add_to_clipboard`、`image_mapping.file_headers`、`my_tool` 中的 shutil 引用 | 全项目零引用（AST 扫描确认）；`ps_control` 还依赖未安装的 `pywinauto` |
 | 2026-12-10 | 中文路径处理下沉到 `size_reduce._stage_ascii()` | master 只在 png 档位做临时名绕过且由调用方负责；下沉后两条链路统一兜住，调用方无需感知 |
-| 2026-12-10 | **cwebp 的 `-size` 改为条件化**：仅在源图 > 70000B 时才传 | `-size` 语义是「尽量接近该字节数」而非上限，源图更小时会把结果**撑大**（34KB 截图 → 43KB）。实测修复后三类图全部变小 |
+| 2026-12-11 | **新增代理配置二级对话框**：主窗口底部「代理设置」按钮 → 模态 Toplevel，三选一（直连/系统代理/手动 IP+端口），持久化到 `%LOCALAPPDATA%/imgtobase64/settings.json` | 用户需要一个不改环境变量、不重启就能切代理的入口；配置文件放 workspace **同级**（workspace 是临时目录会被清空） |
+| 2026-12-11 | **代理配置读写统一走 `src/settings.py`**，`downloader.build_opener()` 每次请求重新读配置 | 早期用模块级 `_OPENER` 缓存 + 环境变量，改配置必须重启；现在 GUI 保存后下一次转换立即生效 |
+| 2026-12-11 | **`IMGTOBASE64_PROXY` 保留为最高优先级覆盖**（存在即强制 manual，`describe()` 标注「环境变量」） | 脚本化验证与临时排障时不改用户配置文件 |
+| 2026-12-11 | **配置读取永不抛异常**：JSON 损坏/字段类型错/端口越界一律回退默认 | 小工具不该因为配置文件手改坏了就启动失败；已由 selfcheck 覆盖 |
 
 ### 工具链升级配方
 
@@ -157,4 +161,4 @@ python -m PyInstaller --clean --noconfirm imgtobase64.spec
 | NConvert | `NConvert-win64.zip` 的 `NConvert/nconvert.exe` + `Formats.txt` | `lib/nconvert.exe`、`lib/Formats.txt` |
 | NConvert 插件 | 同上 `NConvert/plugins/*.dll` | **复制进** `lib/plugins/`（不删旧的 rsvg 系列） |
 
-升级后**必须**跑 `python tools/selfcheck.py`，34 项全绿才算完成。
+升级后**必须**跑 `python tools/selfcheck.py`，48 项全绿才算完成。

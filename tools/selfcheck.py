@@ -150,6 +150,85 @@ def test_failures():
     _check("不可达域名返回失败", result == "" and bool(status), status[:60])
 
 
+def test_proxy_settings():
+    """代理配置：默认直连、三种模式可保存、坏文件不崩、校验拦得住非法输入。"""
+    from src import settings
+
+    original = settings.load()
+
+    try:
+        # 1) 默认值必须是直连
+        defaults = settings.default_settings()
+        _check(
+            "代理默认直连",
+            defaults["proxy"]["mode"] == settings.PROXY_MODE_NONE,
+            f"默认={defaults['proxy']['mode']}",
+        )
+
+        # 2) 三种模式都能落盘并读回
+        for mode in settings.PROXY_MODES:
+            settings.set_proxy(mode, "127.0.0.1", 5782)
+            reloaded = settings.load()["proxy"]
+            _check(
+                f"代理模式可持久化（{mode}）",
+                reloaded["mode"] == mode,
+                f"读回={reloaded['mode']}",
+            )
+
+        # 3) manual 模式拼出正确的代理 URL
+        settings.set_proxy(settings.PROXY_MODE_MANUAL, "10.0.0.1", 8080)
+        spec = settings.proxy_spec()
+        _check(
+            "手动代理 URL 正确",
+            spec == {"http": "http://10.0.0.1:8080", "https": "http://10.0.0.1:8080"},
+            str(spec),
+        )
+
+        # 4) none → 空 dict（绕过代理）；system → None（走系统代理）
+        settings.set_proxy(settings.PROXY_MODE_NONE)
+        _check("直连模式下 proxy_spec 为空", settings.proxy_spec() == {}, "")
+        settings.set_proxy(settings.PROXY_MODE_SYSTEM)
+        _check("系统代理模式下 proxy_spec 为 None", settings.proxy_spec() is None, "")
+
+        # 5) 非法输入必须被拦下
+        for host, port, why in [
+            ("", "8080", "空地址"),
+            ("http://1.2.3.4", "8080", "带协议前缀"),
+            ("1.2.3.4", "abc", "端口非数字"),
+            ("1.2.3.4", "70000", "端口越界"),
+        ]:
+            ok, _msg = settings.validate(settings.PROXY_MODE_MANUAL, host, port)
+            _check(f"代理校验拦下非法输入（{why}）", not ok, f"{host}:{port}")
+
+        ok, _msg = settings.validate(settings.PROXY_MODE_MANUAL, "127.0.0.1", "5782")
+        _check("代理校验放行合法输入", ok, "")
+
+        # 6) 配置文件被写坏时必须回退默认值而不是崩
+        settings.set_proxy(settings.PROXY_MODE_MANUAL, "1.2.3.4", 8080)
+        with open(paths.SETTINGS_FILE, "w", encoding="utf-8") as handle:
+            handle.write("{ this is not json")
+        recovered = settings.load()["proxy"]
+        _check(
+            "坏配置文件回退默认",
+            recovered["mode"] == settings.PROXY_MODE_NONE,
+            f"读回={recovered['mode']}",
+        )
+
+        # 7) 字段类型错也不能崩
+        with open(paths.SETTINGS_FILE, "w", encoding="utf-8") as handle:
+            handle.write('{"proxy": {"mode": "manual", "host": 5, "port": "x"}}')
+        coerced = settings.load()["proxy"]
+        _check(
+            "脏字段被收敛为合法值",
+            coerced["host"] == settings.DEFAULT_HOST
+            and coerced["port"] == settings.DEFAULT_PORT,
+            str(coerced),
+        )
+    finally:
+        # 无论成败都还原用户原配置，不能因为跑自检把用户设置改了
+        settings.save(original)
+
+
 def test_workspace_clean(samples):
     """转换结束后 workspace 里不应残留文件。"""
     src = samples.get(".png")
@@ -202,6 +281,7 @@ def main():
             test_workspace_clean(samples)
             test_cwd_independence(samples)
         test_failures()
+        test_proxy_settings()
 
     print("-" * 60)
     print(f"通过 {len(PASS)} 项，失败 {len(FAIL)} 项")
