@@ -63,6 +63,9 @@ URL   → downloader.fetch            → convert_url  ─┐
    别按「清理冗余」删掉。
 4. **子进程一律列表传参**，禁止 `shell=True`；统一走 `size_reduce._run()`（带 `timeout=120` 与 returncode 检查）。
 5. **tkinter 不是线程安全的**：worker 线程只能往 `queue` 丢数据，控件操作必须回主线程（`_poll_worker`）。
+   **关窗一律走 `WM_DELETE_WINDOW → root.quit()`**，销毁交给 `finally: _safe_destroy(root)`；
+   直接 `root.destroy()` 会二次销毁报 `TclError`，有隐藏剪贴板 Tk 时还会让 `mainloop()` 不返回。
+   **`Application._clipboard` 永不显式销毁** —— 销毁它会把剪贴板内容清空，等于废掉核心功能。
 6. **`convert_*` 返回值契约**是 `(结果字符串, 状态文本)`，失败返回 `("", 中文说明)` 且不抛异常；
    GUI 按 `result` 真值判成功（不是 `len(result)>50`）。
 7. 改图片格式支持，必须同时改 `image_mapping.EXTENSIONS` 与 `BASE64_HEADERS`
@@ -165,6 +168,9 @@ python -m PyInstaller --clean --noconfirm imgtobase64.spec   # 裸打包（须�
 | 2026-12-11 | **新增便携模式**：exe 同级存在 `data/` 目录时，配置与 workspace 全落那里 | 免安装工具要能塞 U 盘带走；不影响源码运行（`_exe_dir()` 在非 frozen 时返回 None） |
 | 2026-12-11 | **GUI 启动做工具链预检**（`paths.missing_tools()`），缺失即弹中文警告 | 「只拷了 exe 没拷 `_internal/`」是最常见的分发错误；与其让用户点转换后看英文报错，不如启动就说清缺什么、在哪 |
 | 2026-12-11 | **仓库根的低完整性标记用 `icacls . /setintegritylevel Medium` + 重建产物清除** | 标记向下继承，直接改 `dist/` 会 `Access is denied`；必须先清父目录再重建，否则「打包后压缩失败」的假象会一直复现 |
+| 2026-12-11 | **`.gitignore` 放行手写的 `imgtobase64.spec`**（`!imgtobase64.spec`） | PyInstaller 段原有 `*.spec`，把 onedir 构建配置一并忽略了；实测 `git clone` 后新仓库没有 spec、`tools/build.py` 直接失败。放行行必须写在 `*.spec` **之后**才生效 |
+| 2026-12-11 | **关窗用 `quit()` 而非 `destroy()`**，`_safe_destroy()` 吞 `TclError` | 点 × 时 Tk 已自行销毁 root，`finally` 再 destroy 就是二次销毁（打包成 `--windowed` 后弹「Unhandled exception」）；且隐藏剪贴板 Tk 存活时 destroy root 会让 mainloop 不返回、进程挂住 |
+| 2026-12-11 | **隐藏剪贴板 Tk 永不显式销毁** | 实测销毁持有 selection 的 Tk 会清空剪贴板，而进程正常退出不会（Windows 剪贴板归系统）。工具的核心产出就是剪贴板内容，关窗丢数据不可接受 |
 
 ### 工具链升级配方
 

@@ -25,7 +25,7 @@
 import queue
 import threading
 import traceback
-from tkinter import StringVar, Tk, Toplevel, filedialog, messagebox, ttk
+from tkinter import StringVar, TclError, Tk, Toplevel, filedialog, messagebox, ttk
 
 from src import image_mapping, my_tool, paths, settings
 
@@ -443,18 +443,55 @@ def _preflight_tools() -> str:
     )
 
 
+def _safe_destroy(window):
+    """销毁窗口，但容忍「它已经没了」。
+
+    用户点 × 关窗时，Tk 会自己销毁根窗口，``mainloop()`` 随即返回；
+    此时再调 ``destroy()`` 就是第二次销毁，抛
+
+        TclError: can't invoke "destroy" command: application has been destroyed
+
+    源码运行有控制台，这行异常只是难看；打包成 ``--windowed`` 的 exe 后
+    没有控制台，PyInstaller 的兜底会把它弹成「Unhandled exception in script」
+    对话框 —— 明明正常退出却像崩了。
+
+    注意：**不要**在这里销毁 ``Application._clipboard`` 那个隐藏 Tk。
+    实测显式销毁持有剪贴板的 Tk 会把剪贴板内容一并清掉，而进程正常退出
+    反而不会（Windows 剪贴板归系统所有，进程退出时数据留下）。
+    销毁它等于「关窗就丢复制结果」，与工具的核心用途相悖。
+    """
+    try:
+        window.destroy()
+    except TclError:
+        pass
+
+
 def run_gui():
     root = Tk()
     # 先立标题：预检弹窗出现时，背后的主窗口不该显示 "tk"。
     # Application 会再设一次（幂等），这里只是让首帧就正确。
     root.title("图片转Base64")
+
+    # 拦下「点 × 关闭」，改成退出主循环，由下面的 finally 统一销毁 root。
+    #
+    # 不能交给 Tk 默认的 destroy 处理，原因有两个，都是实测出来的：
+    #
+    # 1. 默认处理会销毁 root，mainloop() 随即返回；finally 里再 destroy
+    #    一次就是二次销毁 → TclError: can't invoke "destroy" command。
+    # 2. 更严重：`_clipboard` 那个隐藏 Tk 还活着时，销毁 root 会让
+    #    mainloop() **不返回**，进程挂住不退出（窗口消失了但 exe 还在）。
+    #    用户只能去任务管理器杀进程。
+    #
+    # quit() 只让 mainloop 返回、不销毁任何窗口，两个问题一起消失。
+    root.protocol("WM_DELETE_WINDOW", root.quit)
+
     try:
         warning = _preflight_tools()
         if warning:
             messagebox.showwarning("外部工具缺失", warning, parent=root)
         Application(root).mainloop()
     finally:
-        root.destroy()
+        _safe_destroy(root)
 
 
 if __name__ == "__main__":

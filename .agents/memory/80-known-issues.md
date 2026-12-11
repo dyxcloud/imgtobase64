@@ -1,9 +1,9 @@
 # 80 · 已知问题、技术债与分支风险
 
-> 适用版本：`dev @ 6bfce41 + 本次改造`（2026-12-10 实测核对）
+> 适用版本：`dev @ 38cbd60 + 本次改造`（2026-12-11 实测核对）
 > 本文件是**带证据**的问题台账。修改任何一条前先读完「证据」列，避免把已修 bug 改回去。
 
-## 0. 本轮已关闭的问题（2026-12-10）
+## 0. 本轮已关闭的问题（2026-12-10 / 2026-12-11）
 
 dev 分支原本「按文档无法运行」，本轮逐条修复并实测验证，以下**全部已关闭**：
 
@@ -27,6 +27,55 @@ dev 分支原本「按文档无法运行」，本轮逐条修复并实测验证�
 | A12 | `wowrkspace/` 未进 gitignore | 已确认在 `.gitignore:104` | — |
 | — | 中文路径 png 档失败 | `_stage_ascii()` 复制成 ASCII 临时名 | 实测中文目录三档全通 |
 | — | 死代码 `ps_control.py` / `add_to_clipboard` | 均已删除 | AST 扫描无引用 |
+| 0-x0 | 关窗弹「Unhandled exception」/ 进程挂住不退 | `WM_DELETE_WINDOW` → `quit()`；`_safe_destroy()` 吞 `TclError` | 真实 exe 收 WM_CLOSE 后 `rc=0`，且剪贴板内容保留（详见下节） |
+
+### 0-x0 关窗弹「Unhandled exception」/ 进程挂住不退（2026-12-11 已修）
+
+**现象**（用户报的原始截图）：打包后的 exe 点 × 关窗，弹出
+
+```
+Failed to execute script 'imgtobase64' due to unhandled exception:
+can't invoke "destroy" command: application has been destroyed
+  File "src\gui_starter.py", line 457, in run_gui
+    root.destroy()
+```
+
+源码运行只看到一行难看的 traceback；`--windowed` 的 exe 没有控制台，
+PyInstaller 的顶层兜底把它弹成对话框 —— **正常退出却像崩了**。
+
+**根因**：`run_gui()` 里 `try: mainloop() finally: root.destroy()` 的经典写法。
+用户点 × 时 Tk 已经自行销毁了 root，`finally` 再销毁一次就是二次销毁。
+
+**还有一个更严重的连带问题**：`Application._clipboard` 那个隐藏 `Tk()`
+只要被创建过（即用户成功转换过一次、写过剪贴板），销毁 root 会让
+`mainloop()` **根本不返回**，进程挂着不退出 —— 窗口没了但 exe 还在跑，
+只能去任务管理器杀。实测对比：
+
+| 关窗方式 | 有隐藏剪贴板 Tk 时 |
+|---|---|
+| `root.destroy()` | **mainloop 不返回，进程挂住**（exit 124 超时） |
+| `root.quit()` | 正常返回 |
+| `root.quit()` + `finally: destroy()` | 正常返回且干净 |
+
+**修复**：`run_gui()` 显式 `root.protocol("WM_DELETE_WINDOW", root.quit)`，
+让关窗只退出主循环、不销毁窗口；销毁统一交给 `finally: _safe_destroy(root)`，
+而 `_safe_destroy()` 吞掉 `TclError`（覆盖 Esc/Alt+F4/任务栏关闭等其他路径）。
+
+**⚠️ 修复时踩到的坑（别改回去）**：一度想「顺手把隐藏剪贴板 Tk 也销毁掉，省得泄漏」。
+实测**显式销毁持有剪贴板的 Tk 会把剪贴板内容清空**：
+
+| 退出方式 | 进程退出后剪贴板 |
+|---|---|
+| 隐藏 Tk 保持存活，进程退出 | **内容保留** ✅ |
+| 先 `clip.destroy()` 再退出 | **被清空** ❌ |
+
+Windows 剪贴板归系统所有，进程退出时数据留下；但主动销毁持有 selection 的
+Tk 会触发一次「所有者消失」清理。这个工具的全部价值就是把 base64 放进剪贴板，
+**关窗就丢复制结果等于废掉核心功能**。所以 `_clipboard` 永不显式销毁。
+
+**验证配方**：发 WM_CLOSE 给真实 exe，等它自己退出并检查返回码
+（`PostMessageW(hwnd, 0x0010, 0, 0)` → `p.wait(timeout=15)` → `rc==0`）；
+再加一步「退出后用 win32 `GetClipboardData` 读回内容」。两步都过才算修好。
 
 ## A. 仍然存在的已知问题
 
@@ -92,7 +141,7 @@ PyInstaller 6.x 导入即失败。**装 `packaging<26`**。
 ## C. 复核方法（可重复）
 
 ```bash
-# 全量自检（34 项）
+# 全量自检（48 项）
 python tools/selfcheck.py
 
 # 打包
