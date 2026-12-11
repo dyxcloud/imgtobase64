@@ -1,0 +1,4 @@
+# 仅开发/打包用，不是运行时依赖。
+# 运行时零第三方依赖（tkinter 属标准库）。
+Pillow>=10.0        # tools/selfcheck.py 造测试样本
+pyinstaller>=6.0    # 打包
