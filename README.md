@@ -45,18 +45,26 @@ python -m src.imgtobase64 a.png    # 无 GUI 自检：三档位各转一次
 ### 自检
 
 ```bash
-python tools/selfcheck.py       # 34 项：三档位×8 格式、中文路径、任意 CWD、失败路径、无残留
+python tools/selfcheck.py       # 48 项：三档位×8 格式、小图档位、中文路径、任意 CWD、失败路径、无残留、代理配置
 ```
 
 ### 打包
 
 ```bash
-pyinstaller --clean --noconfirm imgtobase64.spec
+python tools/build.py          # 推荐：打包 + 删中间产物 + 产物校验 + 回归
+python tools/build.py --no-check   # 只打包
 ```
 
 入口在 `src/`，且必须携带 `lib/`。spec 已处理 `lib` 的打包路径：
 运行时 `paths.BASE` 取 `sys._MEIPASS`（onefile）或 exe 同目录（onedir），
 **不再用 `..\lib`**。
+
+产物只有 `dist/imgtobase64/imgtobase64.exe`（整个 `dist/imgtobase64/` 目录一起分发）。
+`build/imgtobase64/imgtobase64.exe` 是 PyInstaller 的中间副本，旁边没有 `_internal/`，
+双击必报 `Failed to load Python DLL` —— `tools/build.py` 打包后会删掉它。
+
+便携模式：在 exe 同级新建空目录 `data`，配置与临时文件就落到那里，
+整个文件夹可拷到 U 盘或任意盘符使用。
 
 ## TODO
 

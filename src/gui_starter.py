@@ -27,7 +27,7 @@ import threading
 import traceback
 from tkinter import StringVar, Tk, Toplevel, filedialog, messagebox, ttk
 
-from src import image_mapping, my_tool, settings
+from src import image_mapping, my_tool, paths, settings
 
 FONT = ("微软雅黑", 9)
 
@@ -425,9 +425,33 @@ class Application(ttk.Frame):
         self._clipboard.update_idletasks()
 
 
+def _preflight_tools() -> str:
+    """启动前检查外部工具链，返回需要提示的文案（空串 = 一切正常）。
+
+    打包分发最常见的坏法是「只拷了 exe，没拷 _internal/」。与其让用户
+    点「转换」后看到一个 cwebp 的英文报错，不如启动就直说缺什么、在哪。
+    """
+    absent = paths.missing_tools()
+    if not absent:
+        return ""
+    return (
+        "外部工具缺失，压缩档位将不可用：\n\n"
+        f"缺少：{', '.join(absent)}\n"
+        f"期望目录：{paths.LIB_DIR}\n\n"
+        "如果是拷贝安装的，请把整个 imgtobase64 文件夹一起复制，\n"
+        "不要只复制 imgtobase64.exe（它依赖同级的 _internal/）。"
+    )
+
+
 def run_gui():
     root = Tk()
+    # 先立标题：预检弹窗出现时，背后的主窗口不该显示 "tk"。
+    # Application 会再设一次（幂等），这里只是让首帧就正确。
+    root.title("图片转Base64")
     try:
+        warning = _preflight_tools()
+        if warning:
+            messagebox.showwarning("外部工具缺失", warning, parent=root)
         Application(root).mainloop()
     finally:
         root.destroy()

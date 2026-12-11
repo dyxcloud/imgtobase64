@@ -16,7 +16,7 @@ Windows 桌面小工具，界面是 tkinter 单窗口，压缩全部依赖仓库
 | 工作目录 | `%LOCALAPPDATA%/imgtobase64/wowrkspace`（可用 `IMGTOBASE64_WORKSPACE` 覆盖），懒创建 |
 | 外部工具 | `lib/cwebp.exe`、`gif2webp.exe`、`nconvert.exe`（+`plugins/`）、`pngquant.exe` |
 | 产物 | 一段 `data:image/…;base64,…` 字符串 → 剪贴板 |
-| 打包 | `python -m PyInstaller --clean --noconfirm imgtobase64.spec` |
+| 打包 | `python tools/build.py`（推荐，含删中间产物+校验+回归）；裸打包 `python -m PyInstaller --clean --noconfirm imgtobase64.spec` |
 
 ## 目录地图
 
@@ -31,6 +31,7 @@ src/size_reduce.py   subprocess 列表传参调 4 个 exe，中文路径中转  
 src/image_mapping.py MIME/后缀/data URI 头/png 魔数 纯数据表       → memory/50
 src/settings.py      代理配置持久化（settings.json，三种模式）      → memory/90
 tools/selfcheck.py   48 项全链路回归（需 Pillow 造样本）
+tools/build.py       打包 + 删中间产物 + 产物校验 + 回归（推荐打包入口）
 lib/                 外部工具二进制（入库，勿随手删）
 need_tools/          上述工具的原始安装包（仅存档）
 .agents/             本项目的知识库（见「文档体系」）
@@ -90,14 +91,24 @@ python -m src.imgtobase64 <图片路径或URL>
 ## 打包
 
 ```bash
-python -m PyInstaller --clean --noconfirm imgtobase64.spec
+python tools/build.py            # 推荐：打包 + 删中间产物 + 产物校验 + 回归
+python tools/build.py --no-check # 只打包，跳过回归
+python -m PyInstaller --clean --noconfirm imgtobase64.spec   # 裸打包（须自己忽略 build/）
 ```
+
+⚠️ **`build/<name>/imgtobase64.exe` 是中间产物，双击必报 `Failed to load Python DLL`**——
+它旁边没有 `_internal/`。只有 `dist/imgtobase64/imgtobase64.exe` 是成品。
+`tools/build.py` 打包后会删掉那个中间 exe，从根上避免误双击。
 
 `imgtobase64.spec` 要点：**onedir**（onefile 每次启动解包 40+ dll，冷启动慢、易误报）；
 用 `Tree(LIB_DIR, prefix="lib")` 挂进 `COLLECT`（PyInstaller 6.x 的 TOC 需要三元组，
 手写 `(src, dest)` 二元组会抛 `ValueError: not enough values to unpack`）。
 产物：`dist/imgtobase64/imgtobase64.exe` + `_internal/lib/`。
 运行时 `paths.BASE` 取 `sys._MEIPASS`（onefile）或 exe 同目录（onedir），**不再用 `..\lib`**。
+
+**分发**：整个 `dist/imgtobase64/` 目录一起拷贝，不能只拷 exe。
+**便携模式**：在 exe 同级新建空目录 `data`，配置与临时文件就落到那里，
+整个文件夹可拷到 U 盘/任意盘符使用（`paths.is_portable()` 可查）。
 详见 [70](.agents/memory/70-runtime-paths-and-packaging.md)。
 
 ## 代码风格约定
@@ -149,6 +160,11 @@ python -m PyInstaller --clean --noconfirm imgtobase64.spec
 | 2026-12-11 | **代理配置读写统一走 `src/settings.py`**，`downloader.build_opener()` 每次请求重新读配置 | 早期用模块级 `_OPENER` 缓存 + 环境变量，改配置必须重启；现在 GUI 保存后下一次转换立即生效 |
 | 2026-12-11 | **`IMGTOBASE64_PROXY` 保留为最高优先级覆盖**（存在即强制 manual，`describe()` 标注「环境变量」） | 脚本化验证与临时排障时不改用户配置文件 |
 | 2026-12-11 | **配置读取永不抛异常**：JSON 损坏/字段类型错/端口越界一律回退默认 | 小工具不该因为配置文件手改坏了就启动失败；已由 selfcheck 覆盖 |
+| 2026-12-11 | **新增 `tools/build.py` 作为唯一推荐打包入口**，打包后自动删除 `build/<name>/imgtobase64.exe` | 用户双击了 build 里的中间产物，报 `Failed to load Python DLL`；删掉它从根上杜绝误双击，同时把「产物校验 + 回归」固化成脚本 |
+| 2026-12-11 | **`LIB_DIR` 改为多候选回退**（`BASE/lib` → `exe/lib` → `exe/_internal/lib` → `exe.parent/lib`，以 `cwebp.exe` 为哨兵） | 用户手工搬动产物时摆法千奇百怪，硬编码单一位置会「换个摆法就崩」；用哨兵文件判定而非「目录存在」，因为半拷贝的空目录也算存在 |
+| 2026-12-11 | **新增便携模式**：exe 同级存在 `data/` 目录时，配置与 workspace 全落那里 | 免安装工具要能塞 U 盘带走；不影响源码运行（`_exe_dir()` 在非 frozen 时返回 None） |
+| 2026-12-11 | **GUI 启动做工具链预检**（`paths.missing_tools()`），缺失即弹中文警告 | 「只拷了 exe 没拷 `_internal/`」是最常见的分发错误；与其让用户点转换后看英文报错，不如启动就说清缺什么、在哪 |
+| 2026-12-11 | **仓库根的低完整性标记用 `icacls . /setintegritylevel Medium` + 重建产物清除** | 标记向下继承，直接改 `dist/` 会 `Access is denied`；必须先清父目录再重建，否则「打包后压缩失败」的假象会一直复现 |
 
 ### 工具链升级配方
 

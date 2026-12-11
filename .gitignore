@@ -28,10 +28,13 @@ wheels/
 MANIFEST
 
 # PyInstaller
-#  Usually these files are written by a python script from a template
-#  before PyInstaller builds the exe, so as to inject date/other infos into it.
+#  通常 *.spec 是 pyinstaller 从模板自动生成的，所以默认忽略。
+#  但本项目的 imgtobase64.spec 是**手写的构建配置**（onedir + Tree 挂 lib/），
+#  不是自动产物 —— 忽略它会让新克隆的仓库根本无法打包（已实测复现）。
+#  所以这里显式放行，其它 *.spec 仍按默认忽略。
 *.manifest
 *.spec
+!imgtobase64.spec
 
 # Installer logs
 pip-log.txt

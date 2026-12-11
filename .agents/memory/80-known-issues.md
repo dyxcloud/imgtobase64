@@ -53,10 +53,36 @@ dev 分支原本「按文档无法运行」，本轮逐条修复并实测验证�
 
 **规避**：不要在被打标记的目录里直接执行外部 exe；用 `%TEMP%` 或重新克隆一份干净的仓库。
 
+**修复（2026-12-11 实测）**：标记会**向下继承**，所以不能直接对子目录改：
+
+```bash
+icacls dist /setintegritylevel Medium      # ✗ Access is denied（已继承 Low）
+icacls .    /setintegritylevel Medium      # ✓ 先清父目录
+rm -rf dist build                          # 再删掉带标记的产物
+python tools/build.py                      # 重建即无标记
+```
+
+根目录改成功后 `icacls .` 显示 `Mandatory Label\Medium Mandatory Level:(NW)`，
+新 `dist/` 与其中 exe 均无 mandatory 标签，从仓库内直接运行三档位全通。
+
 ### B-x2 打包产物要放在干净目录验证
 
 `dist/` 在仓库内，同样可能继承上述低完整性标记，导致「打包后压缩失败」的假象。
 **验证打包产物时先 `cp -r dist/imgtobase64 %TEMP%/`**，再从 `%TEMP%` 启动。
+
+（2026-12-11 起已用 `icacls . /setintegritylevel Medium` + 重建解决，但仍建议按
+「干净目录」验证，因为它同时覆盖了「只拷了 exe 没拷 `_internal/`」这类真实分发错误。）
+
+### B-x4 双击了 `build/` 里的中间 exe
+
+**现象**：双击 `build/imgtobase64/imgtobase64.exe` 报
+`Failed to load Python DLL ...\_internal\python312.dll` / `LoadLibrary: 找不到指定的模块。`
+
+**根因**：`build/<name>/` 里的是 PyInstaller **中间产物**，旁边没有 `_internal/`。
+真正的成品在 `dist/<name>/`。这是 PyInstaller 的固有流程，不是项目 bug。
+
+**规避**：`tools/build.py` 打包成功后会自动删除这个中间 exe；
+手工跑 `pyinstaller` 时要自己记住只看 `dist/`。
 
 ### B-x3 `packaging>=26` 会打断 PyInstaller
 

@@ -24,6 +24,7 @@ Windows 桌面小工具：把**本地图片**或**图片 URL** 按用户选的�
 | 压缩 | [src/size_reduce.py](../../../src/size_reduce.py) | 列表传参调 `lib/` 下的 exe，含中文路径中转 |
 | 映射表 | [src/image_mapping.py](../../../src/image_mapping.py) | MIME→后缀、后缀→data URI 头、png 魔数 |
 | 自检 | [tools/selfcheck.py](../../../tools/selfcheck.py) | 48 项全链路回归 |
+| 打包 | [tools/build.py](../../../tools/build.py) | 打包 + 删中间产物 + 产物校验 + 回归（推荐入口） |
 
 导入图（`my_tool` 与 `downloader` 有环，但导入期不互相求值，因此可运行）：
 
@@ -69,25 +70,44 @@ python tools/selfcheck.py
 打包：
 
 ```bash
+# 推荐：打包 + 删 build/ 中间产物 + 产物校验 + 回归
+python tools/build.py
+
+# 只打包，跳过回归
+python tools/build.py --no-check
+
+# 裸打包（须自己记住 build/ 里的 exe 是中间产物，别双击）
 python -m PyInstaller --clean --noconfirm imgtobase64.spec
+
+# 产物验证（务必在干净目录跑）
 cp -r dist/imgtobase64 "$TEMP/pkgtest" && cd "$TEMP" && ./pkgtest/imgtobase64.exe <图>
 ```
 
-## 陷阱 Top 7
+**只有 `dist/imgtobase64/imgtobase64.exe` 是成品**；`build/imgtobase64/imgtobase64.exe`
+是 COLLECT 前的中间副本，旁边没有 `_internal/`，双击必报 `Failed to load Python DLL`。
+`tools/build.py` 打包后会删掉它。
 
-1. **验证打包产物必须先复制到 `%TEMP%`**：`dist/` 在仓库内，可能带「低完整性级别」标记，
+**分发**：整个 `dist/imgtobase64/` 目录一起拷，不能只拷 exe。
+**便携模式**：exe 同级建空目录 `data`，配置与 workspace 就落那里，整个文件夹可拷走。
+
+## 陷阱 Top 8
+
+1. **`build/<name>/<name>.exe` 不是成品，双击必报 `Failed to load Python DLL`**——
+   它旁边没有 `_internal/`。只认 `dist/<name>/`。`tools/build.py` 会自动删掉这个中间 exe。
+2. **验证打包产物必须先复制到 `%TEMP%`**：`dist/` 在仓库内，可能带「低完整性级别」标记，
    在标记目录里跑外部 exe 会被 Windows 强制完整性控制拒绝写盘，造成「打包后压缩失败」的假象。
-   判据：`icacls <目录> | findstr Mandatory`。
-2. **`lib/vcomp120.dll` 不能删**：nconvert 缺它以 `exit=3221225781` 失败。删前跑 selfcheck。
-3. **`lib/plugins/` 是两套合并的**：NConvert 7.301 自带的 13 个 dll + master 时代的 rsvg 系列
+   判据：`icacls <目录> | findstr Mandatory`。修法：`icacls . /setintegritylevel Medium`（清父目录，
+   直接改子目录会 `Access is denied`）→ `rm -rf dist build` → 重建。
+3. **`lib/vcomp120.dll` 不能删**：nconvert 缺它以 `exit=3221225781` 失败。删前跑 selfcheck。
+4. **`lib/plugins/` 是两套合并的**：NConvert 7.301 自带的 13 个 dll + master 时代的 rsvg 系列
    （`librsvg-2-2.dll`/`rsvg-convert.exe`/cairo/pango/glib 一整套，svg 解码依赖）。
    缺一套就丢一类格式，别「清理冗余」。
-4. **PyInstaller 6.x 的 TOC 需要三元组**：`a.datas += [(src, dest)]` 会抛
+5. **PyInstaller 6.x 的 TOC 需要三元组**：`a.datas += [(src, dest)]` 会抛
    `ValueError: not enough values to unpack`。用 `Tree(LIB_DIR, prefix="lib")` 挂进 `COLLECT`。
-5. **`packaging>=26` 会打断 PyInstaller**：`Version("0.dev0")` 解析抛 `ValueError`。装 `packaging<26`。
-6. **tkinter 不是线程安全的**：worker 线程只能往 `queue` 丢数据，任何控件操作都必须回主线程
+6. **`packaging>=26` 会打断 PyInstaller**：`Version("0.dev0")` 解析抛 `ValueError`。装 `packaging<26`。
+7. **tkinter 不是线程安全的**：worker 线程只能往 `queue` 丢数据，任何控件操作都必须回主线程
    （`_poll_worker`）。别在 worker 里 `configure`/`set`。
-7. **代理默认关闭**：`downloader` 用 `ProxyHandler({})` 绕过系统代理。要抓国外图，
+8. **代理默认关闭**：`downloader` 用 `ProxyHandler({})` 绕过系统代理。要抓国外图，
    设 `IMGTOBASE64_PROXY=http://127.0.0.1:<端口>`。
 
 ## 改动同步清单
